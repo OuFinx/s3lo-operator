@@ -196,6 +196,30 @@ func TestHandleManifest_DigestFromBlobFallback(t *testing.T) {
 	}
 }
 
+// noSuchBucketStorage returns an S3 NoSuchBucket error from every GetObject.
+type noSuchBucketStorage struct{ fakeStorage }
+
+func (s *noSuchBucketStorage) GetObject(_ context.Context, _, _ string) ([]byte, error) {
+	return nil, fmt.Errorf("operation error S3: GetObject, NoSuchBucket: The specified bucket does not exist")
+}
+
+func TestHandleManifest_NoSuchBucketReturns404(t *testing.T) {
+	h := NewHandlers(&noSuchBucketStorage{*newFakeStorage()}, time.Hour)
+
+	// Tag path.
+	recTag := httptest.NewRecorder()
+	h.HandleManifest(recTag, httptest.NewRequest("GET", "/v2/missing-bucket/app/manifests/v1.0", nil))
+	if recTag.Code != http.StatusNotFound {
+		t.Fatalf("tag path: status = %d, want 404 for missing bucket", recTag.Code)
+	}
+	// Digest path.
+	recDig := httptest.NewRecorder()
+	h.HandleManifest(recDig, httptest.NewRequest("GET", "/v2/missing-bucket/app/manifests/sha256:"+strings.Repeat("a", 64), nil))
+	if recDig.Code != http.StatusNotFound {
+		t.Fatalf("digest path: status = %d, want 404 for missing bucket", recDig.Code)
+	}
+}
+
 func TestHandleManifest_DigestMismatchRejected(t *testing.T) {
 	// A blob whose content does not hash to the requested digest must be rejected,
 	// not served — the proxy must not hand containerd mismatched content.

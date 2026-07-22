@@ -22,6 +22,13 @@ type storageClient interface {
 	PresignGetObject(ctx context.Context, bucket, key string, ttl time.Duration) (string, error)
 }
 
+// isNoSuchBucket reports whether err is an S3 "bucket does not exist" error.
+// A missing bucket means the repository namespace does not exist, which OCI
+// clients should see as a definitive 404 NAME_UNKNOWN rather than a 5xx.
+func isNoSuchBucket(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "NoSuchBucket")
+}
+
 // semaphore limits concurrent S3 API calls. A nil semaphore is a no-op.
 type semaphore chan struct{}
 
@@ -112,7 +119,10 @@ func (h *Handlers) HandleManifest(w http.ResponseWriter, r *http.Request) {
 			// Distinguish "not found" (definitive 404) from transient S3 failures
 			// (throttling / 5xx). Returning 404 on a transient error makes containerd
 			// treat the manifest as gone and abort the pull instead of retrying.
-			if storage.IsNotFound(err) {
+			if isNoSuchBucket(err) {
+				writeOCIError(w, http.StatusNotFound, "NAME_UNKNOWN", "repository name not known to registry",
+					fmt.Sprintf("bucket %q does not exist", bucket))
+			} else if storage.IsNotFound(err) {
 				writeOCIError(w, http.StatusNotFound, "MANIFEST_UNKNOWN", "manifest unknown",
 					fmt.Sprintf("digest %s not in cache and not found at blobs/sha256/%s", ref, encoded))
 			} else {
@@ -149,6 +159,12 @@ func (h *Handlers) HandleManifest(w http.ResponseWriter, r *http.Request) {
 	manifestData, err := h.s3.GetObject(ctx, bucket, v110Key)
 	isV110 := true
 	if err != nil {
+		if isNoSuchBucket(err) {
+			h.metrics.incManifest("error")
+			writeOCIError(w, http.StatusNotFound, "NAME_UNKNOWN", "repository name not known to registry",
+				fmt.Sprintf("bucket %q does not exist", bucket))
+			return
+		}
 		if !storage.IsNotFound(err) {
 			log.Printf("S3 GetObject %s/%s: %v", bucket, v110Key, err)
 			h.metrics.incManifest("error")
