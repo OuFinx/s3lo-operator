@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -178,17 +179,36 @@ func TestHandleManifest_DigestFromCache(t *testing.T) {
 }
 
 func TestHandleManifest_DigestFromBlobFallback(t *testing.T) {
-	// Index child manifest stored at blobs/sha256/<encoded> by s3lo v1.3.0+
+	// Index child manifest stored at blobs/sha256/<encoded> by s3lo v1.3.0+.
+	// The blob key must be the real digest of its content — the handler verifies
+	// that the served bytes hash to the requested digest.
 	s := newFakeStorage()
-	s.put("my-bucket", "blobs/sha256/cafebabe", singleManifestJSON)
+	encoded := fmt.Sprintf("%x", sha256.Sum256(singleManifestJSON))
+	s.put("my-bucket", "blobs/sha256/"+encoded, singleManifestJSON)
 	h := NewHandlers(s, time.Hour)
 
-	req := httptest.NewRequest("GET", "/v2/my-bucket/myapp/manifests/sha256:cafebabe", nil)
+	req := httptest.NewRequest("GET", "/v2/my-bucket/myapp/manifests/sha256:"+encoded, nil)
 	rec := httptest.NewRecorder()
 	h.HandleManifest(rec, req)
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
+	}
+}
+
+func TestHandleManifest_DigestMismatchRejected(t *testing.T) {
+	// A blob whose content does not hash to the requested digest must be rejected,
+	// not served — the proxy must not hand containerd mismatched content.
+	s := newFakeStorage()
+	s.put("my-bucket", "blobs/sha256/"+strings.Repeat("a", 64), singleManifestJSON)
+	h := NewHandlers(s, time.Hour)
+
+	req := httptest.NewRequest("GET", "/v2/my-bucket/myapp/manifests/sha256:"+strings.Repeat("a", 64), nil)
+	rec := httptest.NewRecorder()
+	h.HandleManifest(rec, req)
+
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want %d (digest mismatch)", rec.Code, http.StatusNotFound)
 	}
 }
 
@@ -428,22 +448,55 @@ func TestHandleManifest_VerificationEnabled_Unsigned(t *testing.T) {
 	}
 }
 
-func TestHandleManifest_VerificationEnabled_DigestSkipsVerify(t *testing.T) {
-	// Digest-based requests (index children) must skip verification.
+func TestHandleManifest_VerificationEnabled_UnverifiedDigestDenied(t *testing.T) {
+	// A direct digest pull that was never verified via its tag must be denied,
+	// not served — otherwise signature enforcement is bypassable by pulling by digest.
 	_, pub := makeTestKey(t)
 	s := newFakeStorage()
-	s.put("my-bucket", "blobs/sha256/cafebabe", singleManifestJSON)
+	digest := manifestDigest(singleManifestJSON)
+	encoded := strings.TrimPrefix(digest, "sha256:")
+	s.put("my-bucket", "blobs/sha256/"+encoded, singleManifestJSON)
 
 	h := NewHandlers(s, time.Hour)
-	h.verifier = makeVerifier(t, pub) // verifier set but no signature stored
+	h.verifier = makeVerifier(t, pub) // verifier set, no signature, no prior tag verification
 
-	req := httptest.NewRequest("GET", "/v2/my-bucket/myapp/manifests/sha256:cafebabe", nil)
+	req := httptest.NewRequest("GET", "/v2/my-bucket/myapp/manifests/"+digest, nil)
 	rec := httptest.NewRecorder()
 	h.HandleManifest(rec, req)
 
-	// Must succeed — digest-based pulls are follow-ups to already-verified tag pulls.
-	if rec.Code != http.StatusOK {
-		t.Errorf("status = %d, want %d; digest pull must bypass verification", rec.Code, http.StatusOK)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want %d; unverified digest pull must be denied", rec.Code, http.StatusForbidden)
+	}
+}
+
+func TestHandleManifest_VerificationEnabled_VerifiedTagThenDigest(t *testing.T) {
+	// The normal containerd flow: resolve a signed tag (verified), then pull the
+	// same manifest by digest. The digest pull must succeed once its tag verified.
+	priv, pub := makeTestKey(t)
+	s := newFakeStorage()
+	digest := manifestDigest(singleManifestJSON)
+	encoded := strings.TrimPrefix(digest, "sha256:")
+	s.put("my-bucket", "manifests/myapp/v1.0/manifest.json", singleManifestJSON)
+	s.put("my-bucket", "blobs/sha256/"+encoded, singleManifestJSON)
+
+	v := makeVerifier(t, pub)
+	putSignature(t, s, v, priv, "my-bucket", "myapp", "v1.0", singleManifestJSON)
+
+	h := NewHandlers(s, time.Hour)
+	h.verifier = v
+
+	// 1) Tag pull verifies and caches the manifest.
+	recTag := httptest.NewRecorder()
+	h.HandleManifest(recTag, httptest.NewRequest("GET", "/v2/my-bucket/myapp/manifests/v1.0", nil))
+	if recTag.Code != http.StatusOK {
+		t.Fatalf("tag pull status = %d, want 200", recTag.Code)
+	}
+
+	// 2) Digest pull of the same (now verified) manifest succeeds.
+	recDig := httptest.NewRecorder()
+	h.HandleManifest(recDig, httptest.NewRequest("GET", "/v2/my-bucket/myapp/manifests/"+digest, nil))
+	if recDig.Code != http.StatusOK {
+		t.Fatalf("verified digest pull status = %d, want 200", recDig.Code)
 	}
 }
 

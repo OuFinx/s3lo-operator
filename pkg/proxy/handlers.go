@@ -107,15 +107,39 @@ func (h *Handlers) HandleManifest(w http.ResponseWriter, r *http.Request) {
 		encoded := strings.TrimPrefix(ref, "sha256:")
 		h.metrics.incS3("manifest_get")
 		data, err := h.s3.GetObject(ctx, bucket, "blobs/sha256/"+encoded)
-		if err == nil {
-			h.cache.PutManifest(ref, data)
-			h.metrics.incManifest("s3")
-			h.serveManifest(w, r, data)
+		if err != nil {
+			h.metrics.incManifest("error")
+			// Distinguish "not found" (definitive 404) from transient S3 failures
+			// (throttling / 5xx). Returning 404 on a transient error makes containerd
+			// treat the manifest as gone and abort the pull instead of retrying.
+			if storage.IsNotFound(err) {
+				writeOCIError(w, http.StatusNotFound, "MANIFEST_UNKNOWN", "manifest unknown",
+					fmt.Sprintf("digest %s not in cache and not found at blobs/sha256/%s", ref, encoded))
+			} else {
+				log.Printf("S3 GetObject %s/blobs/sha256/%s: %v", bucket, encoded, err)
+				writeOCIError(w, http.StatusServiceUnavailable, "UNAVAILABLE", "storage error", "")
+			}
 			return
 		}
-		h.metrics.incManifest("error")
-		writeOCIError(w, http.StatusNotFound, "MANIFEST_UNKNOWN", "manifest unknown",
-			fmt.Sprintf("digest %s not in cache and not found at blobs/sha256/%s", ref, encoded))
+		// Integrity: the returned bytes must actually hash to the requested digest.
+		if got := fmt.Sprintf("sha256:%x", sha256.Sum256(data)); got != ref {
+			h.metrics.incManifest("error")
+			writeOCIError(w, http.StatusNotFound, "MANIFEST_UNKNOWN", "manifest digest mismatch",
+				fmt.Sprintf("requested %s but stored content is %s", ref, got))
+			return
+		}
+		// Signature enforcement: signatures are keyed by tag, so a bare digest can
+		// only be served if the identical manifest was already verified via its tag.
+		// Fail closed to prevent bypassing verification with a direct digest pull.
+		if h.verifier != nil && !h.verifier.IsVerified(ref) {
+			h.metrics.incManifest("error")
+			writeOCIError(w, http.StatusForbidden, "DENIED",
+				"image not permitted: digest not verified via a signed tag", ref)
+			return
+		}
+		h.cache.PutManifest(ref, data)
+		h.metrics.incManifest("s3")
+		h.serveManifest(w, r, data)
 		return
 	}
 
@@ -152,7 +176,6 @@ func (h *Handlers) HandleManifest(w http.ResponseWriter, r *http.Request) {
 	}
 
 	digest := fmt.Sprintf("sha256:%x", sha256.Sum256(manifestData))
-	h.cache.PutManifest(digest, manifestData)
 
 	// Cache per-tag blob paths for v1.0.0 images (needed by blob handler fallback).
 	if !isV110 {
@@ -166,6 +189,8 @@ func (h *Handlers) HandleManifest(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Signature verification — only for tag-based requests; digest pulls are follow-ups.
+	// This must run BEFORE the manifest is cached, so an unsigned/invalid manifest is
+	// never stored and then served unverified on a later cache or digest hit.
 	if h.verifier != nil {
 		if err := h.verifier.Check(ctx, h.s3, bucket, image, ref, manifestData); err != nil {
 			h.metrics.incManifest("error")
@@ -175,6 +200,7 @@ func (h *Handlers) HandleManifest(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	h.cache.PutManifest(digest, manifestData)
 	h.metrics.incManifest("s3")
 	h.serveManifest(w, r, manifestData)
 }

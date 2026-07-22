@@ -44,7 +44,7 @@ s3lo push myapp:v1.0 s3://my-bucket/myapp:v1.0
 helm install s3lo-operator deploy/helm/s3lo-operator \
   --namespace s3lo \
   --create-namespace \
-  --set image.tag=1.3.0
+  --set image.tag=1.4.0
 ```
 
 ### 4. Configure AWS Access
