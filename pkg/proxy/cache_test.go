@@ -3,6 +3,7 @@ package proxy
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -67,10 +68,12 @@ func TestDigestCache_ManifestEviction_UpdateExisting(t *testing.T) {
 
 func TestDigestCache_DiskCache_WriteAndRead(t *testing.T) {
 	dir := t.TempDir()
+	// A valid 64-hex digest — the disk cache rejects malformed digests as filenames.
+	hexDigest := strings.Repeat("ab", 32)
 	c := NewDigestCacheWithConfig(10, dir, time.Hour)
-	c.PutManifest("sha256:abc", []byte("manifest data"))
+	c.PutManifest("sha256:"+hexDigest, []byte("manifest data"))
 
-	onDisk, err := os.ReadFile(filepath.Join(dir, "manifests", "abc"))
+	onDisk, err := os.ReadFile(filepath.Join(dir, "manifests", hexDigest))
 	if err != nil {
 		t.Fatalf("disk file not written: %v", err)
 	}
@@ -79,7 +82,7 @@ func TestDigestCache_DiskCache_WriteAndRead(t *testing.T) {
 	}
 
 	c2 := NewDigestCacheWithConfig(10, dir, time.Hour)
-	got, ok := c2.GetManifest("sha256:abc")
+	got, ok := c2.GetManifest("sha256:" + hexDigest)
 	if !ok {
 		t.Fatal("expected disk cache hit in fresh cache instance")
 	}
@@ -107,5 +110,22 @@ func TestDigestCache_DiskCache_TTLExpired(t *testing.T) {
 	_, ok := c.GetManifest("sha256:abc")
 	if ok {
 		t.Fatal("expected cache miss for TTL-expired disk entry")
+	}
+}
+
+func TestDigestCache_EntriesEviction(t *testing.T) {
+	c := NewDigestCacheWithConfig(2, "", 0)
+	c.Put("d1", "b", "k1")
+	c.Put("d2", "b", "k2")
+	c.Put("d3", "b", "k3") // should evict d1 (FIFO)
+
+	if _, ok := c.Get("d1"); ok {
+		t.Error("d1 should have been evicted")
+	}
+	if _, ok := c.Get("d2"); !ok {
+		t.Error("d2 should be present")
+	}
+	if _, ok := c.Get("d3"); !ok {
+		t.Error("d3 should be present")
 	}
 }

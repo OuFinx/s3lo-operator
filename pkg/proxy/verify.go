@@ -128,6 +128,14 @@ func (v *Verifier) Check(ctx context.Context, s objectGetter, bucket, image, ref
 	return nil
 }
 
+// IsVerified reports whether a manifest with the given digest has already passed
+// signature verification in this process. Signatures are keyed by tag, so a bare
+// digest pull can only be trusted if the same content was verified via its tag.
+func (v *Verifier) IsVerified(digest string) bool {
+	_, ok := v.cache.Load(digest)
+	return ok
+}
+
 // keyIDSlug returns a 16-char hex key identifier derived from SHA-256 of the DER-encoded public key.
 func keyIDSlug(pub crypto.PublicKey) (string, error) {
 	der, err := x509.MarshalPKIXPublicKey(pub)

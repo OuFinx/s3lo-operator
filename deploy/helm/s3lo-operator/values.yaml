@@ -1,11 +1,29 @@
 image:
   repository: ghcr.io/oufinx/s3lo-operator
-  tag: "1.3.0"
+  tag: "1.4.0"
   pullPolicy: IfNotPresent
 
 proxy:
   port: 5732
   presignTTL: "1h"
+
+# Host path of containerd's certs.d directory (config_path). The default suits
+# EKS/GKE/AKS/kubeadm. k3s (and k3s-based dev clusters) use
+# /var/lib/rancher/k3s/agent/etc/containerd/certs.d — set this accordingly.
+containerd:
+  certsDir: /etc/containerd/certs.d
+
+# Container securityContext. runAsUser must be 0 to write containerd's root-owned
+# certs.d, but privilege escalation and all capabilities are dropped.
+securityContext:
+  runAsUser: 0
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+  seccompProfile:
+    type: RuntimeDefault
 
 signing:
   enabled: false

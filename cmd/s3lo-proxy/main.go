@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -31,7 +32,7 @@ func main() {
 	if err := setup.WriteHostsConfig(certsDir, port); err != nil {
 		log.Fatalf("Failed to write containerd config: %v", err)
 	}
-	log.Printf("Wrote containerd hosts config to %s/s3/hosts.toml", certsDir)
+	log.Printf("Wrote containerd hosts config to %s", setup.HostsConfigPath(certsDir))
 
 	client, err := storage.NewS3Client(ctx)
 	if err != nil {
@@ -89,28 +90,48 @@ func main() {
 	})
 	metricsSrv := proxy.NewMetricsServer(metricsPort, reg)
 
+	// A failing listener reports via errCh instead of log.Fatalf: Fatalf calls
+	// os.Exit and would tear down the other (still-healthy) server and skip the
+	// graceful shutdown and hosts.toml cleanup below.
+	errCh := make(chan error, 2)
 	go func() {
 		log.Printf("s3lo-proxy listening on :%s", port)
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			log.Fatalf("proxy server: %v", err)
+			errCh <- fmt.Errorf("proxy server: %w", err)
 		}
 	}()
 	go func() {
 		log.Printf("metrics server listening on :%s", metricsPort)
 		if err := metricsSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			log.Fatalf("metrics server: %v", err)
+			errCh <- fmt.Errorf("metrics server: %w", err)
 		}
 	}()
 
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGTERM, syscall.SIGINT)
-	<-sigCh
 
-	log.Println("Shutting down...")
-	shutdownCtx, shutdownCancel := context.WithTimeout(ctx, 10*time.Second)
+	var exitCode int
+	select {
+	case sig := <-sigCh:
+		log.Printf("received %s, shutting down...", sig)
+	case err := <-errCh:
+		log.Printf("server error, shutting down: %v", err)
+		exitCode = 1
+	}
+
+	// Remove the containerd hosts.toml so a torn-down node does not keep a mapping
+	// to a now-dead proxy port (best-effort; the next pod rewrites it on start).
+	if err := setup.RemoveHostsConfig(certsDir); err != nil {
+		log.Printf("failed to remove containerd hosts config: %v", err)
+	}
+
+	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer shutdownCancel()
 	srv.Shutdown(shutdownCtx)
 	metricsSrv.Shutdown(shutdownCtx)
+	if exitCode != 0 {
+		os.Exit(exitCode)
+	}
 }
 
 func envOr(key, fallback string) string {

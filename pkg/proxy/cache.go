@@ -12,6 +12,7 @@ import (
 type DigestCache struct {
 	mu           sync.RWMutex
 	entries      map[string]BlobLocation
+	entryKeys    []string // insertion-ordered blob-location keys for FIFO eviction
 	manifests    map[string][]byte
 	manifestKeys []string // insertion-ordered keys for FIFO eviction
 	maxEntries   int      // 0 = unlimited
@@ -42,10 +43,20 @@ func NewDigestCacheWithConfig(maxEntries int, cacheDir string, cacheTTL time.Dur
 	}
 }
 
-// Put registers a blob digest with its S3 location.
+// Put registers a blob digest with its S3 location, evicting the oldest entry
+// (FIFO) if the cap is reached so a long-running daemon serving many v1.0.0
+// images cannot grow this map without bound.
 func (c *DigestCache) Put(digest, bucket, key string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if _, exists := c.entries[digest]; !exists {
+		if c.maxEntries > 0 && len(c.entries) >= c.maxEntries {
+			oldest := c.entryKeys[0]
+			c.entryKeys = c.entryKeys[1:]
+			delete(c.entries, oldest)
+		}
+		c.entryKeys = append(c.entryKeys, digest)
+	}
 	c.entries[digest] = BlobLocation{Bucket: bucket, Key: key}
 }
 
@@ -94,20 +105,40 @@ func (c *DigestCache) GetManifest(digest string) ([]byte, bool) {
 	return nil, false
 }
 
+// isHexDigest reports whether s is exactly 64 lowercase hex characters. Used to
+// keep a crafted digest from escaping the cache directory as a path component.
+func isHexDigest(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	for _, r := range s {
+		if !(r >= '0' && r <= '9' || r >= 'a' && r <= 'f') {
+			return false
+		}
+	}
+	return true
+}
+
 // writeToDisk writes manifest bytes to <cacheDir>/manifests/<hex>.
 // Errors are silently ignored — disk cache is best-effort.
 func (c *DigestCache) writeToDisk(digest string, data []byte) {
+	hex := strings.TrimPrefix(digest, "sha256:")
+	if !isHexDigest(hex) {
+		return
+	}
 	dir := filepath.Join(c.cacheDir, "manifests")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return
 	}
-	hex := strings.TrimPrefix(digest, "sha256:")
 	_ = os.WriteFile(filepath.Join(dir, hex), data, 0o644)
 }
 
 // readFromDisk reads manifest bytes from disk if the file exists and is within TTL.
 func (c *DigestCache) readFromDisk(digest string) ([]byte, bool) {
 	hex := strings.TrimPrefix(digest, "sha256:")
+	if !isHexDigest(hex) {
+		return nil, false
+	}
 	path := filepath.Join(c.cacheDir, "manifests", hex)
 	info, err := os.Stat(path)
 	if err != nil {
