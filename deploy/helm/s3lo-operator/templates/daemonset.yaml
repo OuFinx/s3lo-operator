@@ -90,6 +90,10 @@ spec:
           volumeMounts:
             - name: containerd-certs
               mountPath: /host/etc/containerd/certs.d
+            {{- if .Values.cache.dir }}
+            - name: disk-cache
+              mountPath: {{ .Values.cache.dir }}
+            {{- end }}
             {{- if and .Values.signing.enabled .Values.signing.keySecret.name }}
             - name: signing-key
               mountPath: /etc/s3lo/signing
@@ -100,6 +104,12 @@ spec:
           hostPath:
             path: {{ .Values.containerd.certsDir }}
             type: DirectoryOrCreate
+        {{- if .Values.cache.dir }}
+        # Writable scratch for the disk cache — required because the root
+        # filesystem is read-only. Ephemeral: cache is rebuilt after a restart.
+        - name: disk-cache
+          emptyDir: {}
+        {{- end }}
         {{- if and .Values.signing.enabled .Values.signing.keySecret.name }}
         - name: signing-key
           secret:
