@@ -13,7 +13,8 @@ import (
 
 	"github.com/OuFinx/s3lo-operator/pkg/proxy"
 	"github.com/OuFinx/s3lo-operator/pkg/setup"
-	"github.com/OuFinx/s3lo/pkg/storage"
+	"github.com/OuFinx/s3lo/v2/pkg/serve"
+	"github.com/OuFinx/s3lo/v2/pkg/storage"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
@@ -34,18 +35,25 @@ func main() {
 	}
 	log.Printf("Wrote containerd hosts config to %s", setup.HostsConfigPath(certsDir))
 
-	client, err := storage.NewS3Client(ctx)
+	// S3LO_ENDPOINT points the daemon at an S3-compatible service (MinIO, Ceph,
+	// Cloudflare R2). Unset means real AWS S3.
+	storageCtx := ctx
+	if endpoint := os.Getenv("S3LO_ENDPOINT"); endpoint != "" {
+		storageCtx = storage.WithEndpoint(ctx, endpoint)
+		log.Printf("Using S3-compatible endpoint %s", endpoint)
+	}
+	client, err := storage.NewBackendFromRef(storageCtx, "s3://")
 	if err != nil {
-		log.Fatalf("Failed to create S3 client: %v", err)
+		log.Fatalf("Failed to create storage client: %v", err)
 	}
 
-	var verifier *proxy.Verifier
+	var verifier *serve.Verifier
 	if os.Getenv("S3LO_VERIFY_SIGNATURES") == "true" {
 		keyRef := os.Getenv("S3LO_KEY_REF")
 		if keyRef == "" {
 			log.Fatal("S3LO_KEY_REF must be set when S3LO_VERIFY_SIGNATURES=true")
 		}
-		v, err := proxy.NewVerifier(ctx, keyRef)
+		v, err := serve.NewVerifier(ctx, keyRef)
 		if err != nil {
 			log.Fatalf("Failed to load signing key %q: %v", keyRef, err)
 		}
