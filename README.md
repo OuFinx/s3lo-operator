@@ -44,7 +44,7 @@ s3lo push myapp:v1.0 s3://my-bucket/myapp:v1.0
 helm install s3lo-operator deploy/helm/s3lo-operator \
   --namespace s3lo \
   --create-namespace \
-  --set image.tag=1.4.0
+  --set image.tag=1.5.0
 ```
 
 ### 4. Configure AWS Access
@@ -213,6 +213,11 @@ image: s3.local/my-bucket/org/frontend:sha-abc123
                     │  └── blobs/sha256/  │
                     └─────────────────────┘
 ```
+
+The OCI endpoints, manifest resolution, blob assembly and signature verification
+are the [s3lo](https://github.com/OuFinx/s3lo) serve engine, consumed as a
+library. This repository adds the parts that are specific to running it on a
+node: multi-bucket routing, the Kubernetes setup, and the Prometheus metrics.
 
 ## Troubleshooting
 
