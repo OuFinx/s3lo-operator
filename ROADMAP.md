@@ -36,6 +36,6 @@
 
 ## v1.5.0 — Consume the s3lo Serve Engine ✓
 
-- [x] Replace the duplicated OCI serving code with `s3lo/v2/pkg/serve`
+- [x] Replace the duplicated OCI serving code with `s3lo/v3/pkg/serve`
 - [x] Follow the engine's move to serving chunks compressed
 - [x] Depend on a tagged engine release rather than a commit pseudo-version

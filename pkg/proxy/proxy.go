@@ -1,7 +1,7 @@
 // Package proxy wires the s3lo OCI serving engine into a node-local daemon.
 //
 // The OCI protocol, blob resolution, chunk assembly, caching and signature
-// checking all live in github.com/OuFinx/s3lo/v2/pkg/serve. This package exists
+// checking all live in github.com/OuFinx/s3lo/v3/pkg/serve. This package exists
 // only to supply what is specific to running on a Kubernetes node: environment
 // configuration, Prometheus metrics, and the HTTP servers themselves.
 //
@@ -14,8 +14,8 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/OuFinx/s3lo/v2/pkg/serve"
-	"github.com/OuFinx/s3lo/v2/pkg/storage"
+	"github.com/OuFinx/s3lo/v3/pkg/serve"
+	"github.com/OuFinx/s3lo/v3/pkg/storage"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 )

@@ -3,7 +3,7 @@ module github.com/OuFinx/s3lo-operator
 go 1.26.2
 
 require (
-	github.com/OuFinx/s3lo/v2 v2.0.1
+	github.com/OuFinx/s3lo/v3 v3.0.0
 	github.com/klauspost/compress v1.18.1
 	github.com/prometheus/client_golang v1.23.2
 )

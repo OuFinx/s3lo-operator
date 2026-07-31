@@ -14,12 +14,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/OuFinx/s3lo/v2/pkg/storage"
+	"github.com/OuFinx/s3lo/v3/pkg/storage"
 	"github.com/klauspost/compress/zstd"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
-// The OCI protocol itself is covered in github.com/OuFinx/s3lo/v2/pkg/serve. What
+// The OCI protocol itself is covered in github.com/OuFinx/s3lo/v3/pkg/serve. What
 // is worth testing here is the wiring: that this package's configuration reaches
 // the engine and that the daemon addresses buckets the way pods reference them.
 
