@@ -744,7 +744,7 @@ The DaemonSet rolls out one pod at a time. During rollout, existing cached image
 
 **Q: Is there a metrics endpoint?**
 
-Not yet. Prometheus metrics are planned for v1.4.0. For now, monitor the proxy via log output and the `/healthz` endpoint.
+Yes — Prometheus metrics are served on `/metrics` on port 9090, alongside the `/healthz` and `/readyz` probes.
 
 **Q: The proxy logs show "manifest digest not in cache - pull by tag first". What does this mean?**
 

@@ -22,7 +22,20 @@
 - [x] Support non-EKS Kubernetes clusters (GKE, AKS, k3s, Minio, Ceph)
 - [x] Update Helm chart for all new features
 - [x] Publish Helm chart to GHCR as OCI artifact
+- [x] Verify cosign image signatures before serving
 
-## v2.0.0 — Security ✓
+## v1.4.0 — Hardening ✓
 
-- [x] Verify image signatures before serving
+- [x] Address the pre-release audit findings in the proxy
+- [x] Stricter request validation on the OCI endpoints
+
+## v1.4.1 — Fixes ✓
+
+- [x] Wire the disk-cache volume so it is actually usable
+- [x] Return 404, not 500, for a bucket that does not exist
+
+## v1.5.0 — Consume the s3lo Serve Engine ✓
+
+- [x] Replace the duplicated OCI serving code with `s3lo/v2/pkg/serve`
+- [x] Follow the engine's move to serving chunks compressed
+- [x] Depend on a tagged engine release rather than a commit pseudo-version
