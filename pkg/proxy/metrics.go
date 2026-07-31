@@ -1,7 +1,7 @@
 package proxy
 
 import (
-	"github.com/OuFinx/s3lo/pkg/serve"
+	"github.com/OuFinx/s3lo/v2/pkg/serve"
 	"github.com/prometheus/client_golang/prometheus"
 )
 

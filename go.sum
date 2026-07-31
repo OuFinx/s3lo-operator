@@ -59,8 +59,8 @@ github.com/GoogleCloudPlatform/opentelemetry-operations-go/internal/cloudmock v0
 github.com/GoogleCloudPlatform/opentelemetry-operations-go/internal/cloudmock v0.55.0/go.mod h1:vB2GH9GAYYJTO3mEn8oYwzEdhlayZIdQz6zdzgUIRvA=
 github.com/GoogleCloudPlatform/opentelemetry-operations-go/internal/resourcemapping v0.55.0 h1:0s6TxfCu2KHkkZPnBfsQ2y5qia0jl3MMrmBhu3nCOYk=
 github.com/GoogleCloudPlatform/opentelemetry-operations-go/internal/resourcemapping v0.55.0/go.mod h1:Mf6O40IAyB9zR/1J8nGDDPirZQQPbYJni8Yisy7NTMc=
-github.com/OuFinx/s3lo v1.14.2-0.20260731101152-01ce2b5c9193 h1:SK0YlBOOwD9KtTJx6haxD8SBO1U3/XvfebS7wR4IFuQ=
-github.com/OuFinx/s3lo v1.14.2-0.20260731101152-01ce2b5c9193/go.mod h1:kit6RinQW2V0eDJVoYcWRrlH3SJjjNVywVz7qqRLtaQ=
+github.com/OuFinx/s3lo/v2 v2.0.1 h1:jTFsJxd3exLQOP37v7x5K9ysED7hAih+3Z8c1bKhBGI=
+github.com/OuFinx/s3lo/v2 v2.0.1/go.mod h1:lfsm/5XKi2TWdy2spyjvDUk+t5tzLVFRy8yHaB8yzNA=
 github.com/ThalesIgnite/crypto11 v1.2.5 h1:1IiIIEqYmBvUYFeMnHqRft4bwf/O36jryEUpY+9ef8E=
 github.com/ThalesIgnite/crypto11 v1.2.5/go.mod h1:ILDKtnCKiQ7zRoNxcp36Y1ZR8LBPmR2E23+wTQe/MlE=
 github.com/asaskevich/govalidator v0.0.0-20230301143203-a9d515a09cc2 h1:DklsrG3dyBCFEj5IhUbnKptjxatkF07cF2ak3yi77so=
