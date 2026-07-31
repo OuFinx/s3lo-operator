@@ -13,8 +13,8 @@ import (
 
 	"github.com/OuFinx/s3lo-operator/pkg/proxy"
 	"github.com/OuFinx/s3lo-operator/pkg/setup"
-	"github.com/OuFinx/s3lo/v2/pkg/serve"
-	"github.com/OuFinx/s3lo/v2/pkg/storage"
+	"github.com/OuFinx/s3lo/v3/pkg/serve"
+	"github.com/OuFinx/s3lo/v3/pkg/storage"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
