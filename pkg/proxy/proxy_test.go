@@ -95,19 +95,28 @@ func TestProxyServesChunkedLayer(t *testing.T) {
 	chunkDigest := hex.EncodeToString(chunkSum[:])
 
 	// A single-chunk recipe is enough to exercise the assembly path.
+	// The manifest references the compressed digest, so the recipe carries both
+	// identities and is stored under the compressed one.
+	stored := zstdEncode(t, payload)
+	cSum := sha256.Sum256(stored)
+	compressedDigest := hex.EncodeToString(cSum[:])
 	recipe := map[string]any{
-		"layer":  layerDigest,
-		"size":   len(payload),
-		"chunks": []map[string]any{{"digest": chunkDigest, "size": len(payload)}},
+		"layer":            layerDigest,
+		"size":             len(payload),
+		"compressedDigest": compressedDigest,
+		"compressedSize":   len(stored),
+		"chunks": []map[string]any{{
+			"digest": chunkDigest, "size": len(payload), "compressedSize": len(stored),
+		}},
 	}
 	recipeJSON, err := json.Marshal(recipe)
 	if err != nil {
 		t.Fatal(err)
 	}
-	writeObject(t, root, "bkt", "recipes/sha256/"+layerDigest, recipeJSON)
-	writeObject(t, root, "bkt", "chunks/sha256/"+chunkDigest, zstdEncode(t, payload))
+	writeObject(t, root, "bkt", "recipes/sha256/"+compressedDigest, recipeJSON)
+	writeObject(t, root, "bkt", "chunks/sha256/"+chunkDigest, stored)
 
-	resp, err := http.Get(ts.URL + "/v2/bkt/myapp/blobs/sha256:" + layerDigest)
+	resp, err := http.Get(ts.URL + "/v2/bkt/myapp/blobs/sha256:" + compressedDigest)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,9 +125,22 @@ func TestProxyServesChunkedLayer(t *testing.T) {
 		body, _ := io.ReadAll(resp.Body)
 		t.Fatalf("status %d (%s)", resp.StatusCode, body)
 	}
+	// The response is the stored chunks verbatim: a zstd stream the client decodes.
 	got, _ := io.ReadAll(resp.Body)
-	if string(got) != string(payload) {
-		t.Fatalf("assembled layer differs: got %d bytes, want %d", len(got), len(payload))
+	if sum := sha256.Sum256(got); hex.EncodeToString(sum[:]) != compressedDigest {
+		t.Fatal("served stream does not hash to the digest the manifest advertises")
+	}
+	dec, err := zstd.NewReader(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dec.Close()
+	raw, err := dec.DecodeAll(got, nil)
+	if err != nil {
+		t.Fatalf("decode served stream: %v", err)
+	}
+	if string(raw) != string(payload) {
+		t.Fatalf("assembled layer differs: got %d bytes, want %d", len(raw), len(payload))
 	}
 }
 
