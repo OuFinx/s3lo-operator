@@ -61,6 +61,8 @@ github.com/GoogleCloudPlatform/opentelemetry-operations-go/internal/resourcemapp
 github.com/GoogleCloudPlatform/opentelemetry-operations-go/internal/resourcemapping v0.55.0/go.mod h1:Mf6O40IAyB9zR/1J8nGDDPirZQQPbYJni8Yisy7NTMc=
 github.com/OuFinx/s3lo/v3 v3.0.0 h1:OUBz0Pxc/ghzuztxXjc/Njh8FBWxiTneBntDHkTPMUo=
 github.com/OuFinx/s3lo/v3 v3.0.0/go.mod h1:PI0iQh9Oy6GH9uZ42h+r+zHQxVynTNeNv6DdZhLjMj4=
+github.com/OuFinx/s3lo/v3 v3.0.1 h1:w8yR0apJzhzuJZau0SC62uXO5ynZoK4JLEgebHLs5jc=
+github.com/OuFinx/s3lo/v3 v3.0.1/go.mod h1:PI0iQh9Oy6GH9uZ42h+r+zHQxVynTNeNv6DdZhLjMj4=
 github.com/ThalesIgnite/crypto11 v1.2.5 h1:1IiIIEqYmBvUYFeMnHqRft4bwf/O36jryEUpY+9ef8E=
 github.com/ThalesIgnite/crypto11 v1.2.5/go.mod h1:ILDKtnCKiQ7zRoNxcp36Y1ZR8LBPmR2E23+wTQe/MlE=
 github.com/asaskevich/govalidator v0.0.0-20230301143203-a9d515a09cc2 h1:DklsrG3dyBCFEj5IhUbnKptjxatkF07cF2ak3yi77so=
