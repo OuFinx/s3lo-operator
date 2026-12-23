@@ -6,11 +6,10 @@ import (
 	"path/filepath"
 )
 
-const hostsTemplate = `server = "http://localhost:%s"
+const hostsTemplate = `server = "http://127.0.0.1:%s"
 
-[host."http://localhost:%s"]
+[host."http://127.0.0.1:%s"]
   capabilities = ["pull", "resolve"]
-  skip_verify = true
 `
 
 // registryHostDir is the certs.d subdirectory for the s3.local registry host.

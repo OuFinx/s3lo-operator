@@ -13,24 +13,52 @@ jobs:
   release:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
-      - uses: actions/setup-go@v5
+      - name: The chart must point at the version being released
+        run: |
+          want=${GITHUB_REF_NAME#v}
+          chart=deploy/helm/s3lo-operator
+          for got in "$(yq .version $chart/Chart.yaml)" "$(yq .appVersion $chart/Chart.yaml)" "$(yq .image.tag $chart/values.yaml)"; do
+            [ "$got" = "$want" ] || { echo "::error::chart says $got, tag says $want"; exit 1; }
+          done
+
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
 
-      - name: Login to GHCR
-        uses: docker/login-action@v3
+      - uses: docker/setup-buildx-action@v4
+
+      - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - uses: goreleaser/goreleaser-action@v6
+      - uses: goreleaser/goreleaser-action@v7
         with:
-          version: latest
+          version: v2.20.7
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # Not under ghcr.io/<owner>/s3lo-operator: the image lives there, and a chart
+  # pushed with the same tag replaces it.
+  chart:
+    needs: release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: azure/setup-helm@v5
+
+      - name: Publish the chart
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$TOKEN" | helm registry login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          helm package deploy/helm/s3lo-operator --destination /tmp/helm
+          owner=$(echo "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')
+          helm push /tmp/helm/*.tgz "oci://ghcr.io/$owner/charts"

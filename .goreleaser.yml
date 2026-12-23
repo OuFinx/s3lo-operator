@@ -11,21 +11,26 @@ builds:
     binary: s3lo-proxy
     env:
       - CGO_ENABLED=0
+    ldflags:
+      - -s -w
     goos:
       - linux
     goarch:
       - amd64
       - arm64
 
-dockers:
-  - image_templates:
-      - "ghcr.io/oufinx/s3lo-operator:{{ .Version }}"
-      - "ghcr.io/oufinx/s3lo-operator:latest"
-    dockerfile: Dockerfile
-    goarch: amd64
+dockers_v2:
+  - images:
+      - ghcr.io/oufinx/s3lo-operator
+    tags:
+      - "{{ .Version }}"
+      - "{{ if not .Prerelease }}latest{{ end }}"
+    platforms:
+      - linux/amd64
+      - linux/arm64
 
 archives:
-  - format: tar.gz
+  - formats: [tar.gz]
     name_template: "{{ .ProjectName }}_{{ .Os }}_{{ .Arch }}"
 
 checksum:

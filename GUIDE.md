@@ -28,11 +28,11 @@ s3lo-operator is a Kubernetes DaemonSet that runs one proxy pod per node. The pr
 When a pod specifies `image: s3.local/my-bucket/myapp:v1.0`, the flow is:
 
 1. kubelet tells containerd to pull the image.
-2. containerd looks up `s3.local` in its `hosts.toml` configuration and routes the request to `localhost:5732`.
+2. containerd looks up `s3.local` in its `hosts.toml` configuration and routes the request to `127.0.0.1:5732`.
 3. The s3lo-proxy receives a `GET /v2/my-bucket/myapp/manifests/v1.0` request.
 4. The proxy fetches `manifests/myapp/v1.0/manifest.json` from S3 bucket `my-bucket`.
 5. containerd uses the manifest to request each blob via `GET /v2/my-bucket/myapp/blobs/sha256:<digest>`.
-6. The proxy streams each blob directly from S3 to containerd.
+6. For a chunked layer the proxy fetches the chunks and streams the assembled blob. For a blob stored as one object it answers with a redirect to a presigned S3 URL, and containerd downloads it from S3 directly.
 7. containerd assembles the image layers and starts the container.
 
 No image is stored on the node beyond what containerd caches normally. No sidecar, no init container, no custom CRD.
@@ -46,7 +46,7 @@ EKS Node
   kubelet
     -> containerd
          /etc/containerd/certs.d/s3.local/hosts.toml
-           server = "http://localhost:5732"
+           server = "http://127.0.0.1:5732"
          -> s3lo-proxy (DaemonSet Pod, hostNetwork: true)
               GET /v2/...
               -> AWS S3
@@ -56,7 +56,7 @@ EKS Node
 
 **Key design points:**
 
-- **DaemonSet with hostNetwork** - one proxy per node, listening on the node's loopback interface at port 5732. Using `hostNetwork: true` means containerd (running outside any pod network) can reach `localhost:5732`.
+- **DaemonSet with hostNetwork** - one proxy per node, listening on 127.0.0.1:5732 only, because the registry has no authentication. Using `hostNetwork: true` means containerd (running outside any pod network) can reach `127.0.0.1:5732`.
 
 - **No containerd restart** - the `hosts.toml` file is written to `/etc/containerd/certs.d/s3.local/` on startup. containerd reads `hosts.toml` on each image pull request, so no restart is needed.
 
@@ -98,7 +98,7 @@ The `<image>` part of the URL maps directly to the `<image>` part of the S3 key 
 
 **Why s3.local?**
 
-containerd needs a valid registry hostname to route through `hosts.toml`. The `.local` domain ensures it does not accidentally resolve to a real DNS name. The proxy listens on `localhost:5732`, and `hosts.toml` maps `s3.local` to that address.
+containerd needs a valid registry hostname to route through `hosts.toml`. The `.local` domain ensures it does not accidentally resolve to a real DNS name. The proxy listens on `127.0.0.1:5732`, and `hosts.toml` maps `s3.local` to that address.
 
 ---
 
@@ -113,17 +113,17 @@ containerd needs a valid registry hostname to route through `hosts.toml`. The `.
 ### Deploy with Helm
 
 ```bash
-helm install s3lo-operator deploy/helm/s3lo-operator \
+helm install s3lo-operator oci://ghcr.io/oufinx/charts/s3lo-operator \
   --namespace s3lo \
   --create-namespace
 ```
 
 To specify a version explicitly:
 ```bash
-helm install s3lo-operator deploy/helm/s3lo-operator \
+helm install s3lo-operator oci://ghcr.io/oufinx/charts/s3lo-operator \
   --namespace s3lo \
   --create-namespace \
-  --set image.tag=1.1.0
+  --version 1.6.0
 ```
 
 ### Verify the DaemonSet is running
@@ -145,11 +145,10 @@ kubectl debug node/<node-name> -it --image=busybox --profile=sysadmin -- \
 
 Expected output:
 ```toml
-server = "http://localhost:5732"
+server = "http://127.0.0.1:5732"
 
-[host."http://localhost:5732"]
+[host."http://127.0.0.1:5732"]
   capabilities = ["pull", "resolve"]
-  skip_verify = true
 ```
 
 ---
@@ -194,7 +193,6 @@ The role needs a trust policy that allows EKS Pod Identity to assume it:
       "Effect": "Allow",
       "Action": [
         "s3:GetObject",
-        "s3:HeadObject",
         "s3:ListBucket",
         "s3:GetBucketLocation"
       ],
@@ -214,7 +212,7 @@ aws eks create-pod-identity-association \
   --cluster-name my-cluster \
   --namespace s3lo \
   --service-account-name s3lo-proxy \
-  --role-arn arn:aws:iam::123456789:role/s3lo-role
+  --role-arn arn:aws:iam::123456789012:role/s3lo-role
 ```
 
 **Terraform:**
@@ -223,7 +221,7 @@ aws eks create-pod-identity-association \
 data "aws_iam_policy_document" "s3lo_access" {
   statement {
     effect  = "Allow"
-    actions = ["s3:GetObject", "s3:HeadObject", "s3:ListBucket", "s3:GetBucketLocation"]
+    actions = ["s3:GetObject", "s3:ListBucket", "s3:GetBucketLocation"]
     resources = [
       "arn:aws:s3:::my-bucket",
       "arn:aws:s3:::my-bucket/*",
@@ -265,7 +263,7 @@ If your cluster does not support EKS Pod Identity, use IRSA (IAM Roles for Servi
     {
       "Effect": "Allow",
       "Principal": {
-        "Federated": "arn:aws:iam::123456789:oidc-provider/oidc.eks.us-east-1.amazonaws.com/id/EXAMPLED539D4633E53DE1B71EXAMPLE"
+        "Federated": "arn:aws:iam::123456789012:oidc-provider/oidc.eks.us-east-1.amazonaws.com/id/EXAMPLED539D4633E53DE1B71EXAMPLE"
       },
       "Action": "sts:AssumeRoleWithWebIdentity",
       "Condition": {
@@ -285,13 +283,13 @@ serviceAccount:
   create: true
   name: s3lo-proxy
   annotations:
-    eks.amazonaws.com/role-arn: arn:aws:iam::123456789:role/s3lo-role
+    eks.amazonaws.com/role-arn: arn:aws:iam::123456789012:role/s3lo-role
 ```
 
 ```bash
-helm upgrade s3lo-operator deploy/helm/s3lo-operator \
+helm upgrade s3lo-operator oci://ghcr.io/oufinx/charts/s3lo-operator \
   --namespace s3lo \
-  --set serviceAccount.annotations."eks\.amazonaws\.com/role-arn"=arn:aws:iam::123456789:role/s3lo-role
+  --set serviceAccount.annotations."eks\.amazonaws\.com/role-arn"=arn:aws:iam::123456789012:role/s3lo-role
 ```
 
 ### Multiple buckets
@@ -304,7 +302,7 @@ The IAM role can grant access to multiple buckets:
   "Statement": [
     {
       "Effect": "Allow",
-      "Action": ["s3:GetObject", "s3:HeadObject", "s3:ListBucket", "s3:GetBucketLocation"],
+      "Action": ["s3:GetObject", "s3:ListBucket", "s3:GetBucketLocation"],
       "Resource": [
         "arn:aws:s3:::bucket-a",
         "arn:aws:s3:::bucket-a/*",
@@ -327,23 +325,31 @@ All buckets in the image reference are handled by the same proxy - just change `
 | `image.repository` | Proxy image repository | `ghcr.io/oufinx/s3lo-operator` |
 | `image.tag` | Proxy image tag | chart `appVersion` |
 | `image.pullPolicy` | Image pull policy | `IfNotPresent` |
+| `proxy.host` | Address the proxy listens on | `127.0.0.1` |
 | `proxy.port` | Port the proxy listens on | `5732` |
+| `cache.ttl` | How long a moved tag can still resolve to the old image | `5m` |
+| `storage.endpoint` | S3-compatible endpoint, empty for AWS | `""` |
+| `dnsPolicy` | Set `ClusterFirstWithHostNet` when the endpoint is an in-cluster Service | `""` |
 | `serviceAccount.create` | Whether to create the ServiceAccount | `true` |
 | `serviceAccount.name` | ServiceAccount name | `s3lo-proxy` |
 | `serviceAccount.annotations` | SA annotations (use for IRSA) | `{}` |
 | `resources.requests.cpu` | CPU request | `50m` |
 | `resources.requests.memory` | Memory request | `64Mi` |
 | `resources.limits.cpu` | CPU limit | `200m` |
-| `resources.limits.memory` | Memory limit | `128Mi` |
+| `resources.limits.memory` | Memory limit | `512Mi` |
 | `nodeSelector` | Node selector labels | `{}` |
 | `tolerations` | Pod tolerations | `[]` |
+
+### Memory
+
+A chunked layer is assembled in memory a few chunks at a time, and containerd fetches several layers of an image in parallel. Pulling a 280 MB image of four incompressible layers, the worst case, peaked at 160 to 280 MB in tests, so the default limit is 512Mi. Raise it if kubelet pulls several images at once on your nodes (`serializeImagePulls: false`). A proxy killed for memory shows up in pods as `unexpected EOF`.
 
 ### Changing the proxy port
 
 If port 5732 is already in use on your nodes:
 
 ```bash
-helm install s3lo-operator deploy/helm/s3lo-operator \
+helm install s3lo-operator oci://ghcr.io/oufinx/charts/s3lo-operator \
   --namespace s3lo \
   --create-namespace \
   --set proxy.port=5999
@@ -379,16 +385,14 @@ containerd uses a `hosts.toml` file per registry hostname to configure how it co
 
 Content:
 ```toml
-server = "http://localhost:5732"
+server = "http://127.0.0.1:5732"
 
-[host."http://localhost:5732"]
+[host."http://127.0.0.1:5732"]
   capabilities = ["pull", "resolve"]
-  skip_verify = true
 ```
 
 - `server` - the primary URL for the registry
 - `capabilities` - declares this host can pull and resolve manifests (no push)
-- `skip_verify = true` - skips TLS verification (the proxy uses plain HTTP on localhost)
 
 ### When is hosts.toml applied
 
@@ -449,7 +453,7 @@ When containerd requests a blob by digest (e.g. `blobs/sha256:a1b2c3d4...`), the
 2. If not found, looks up the digest in the in-memory DigestCache (which was populated during the manifest fetch for v1.0.0 images).
 3. Streams the blob body directly from S3 to containerd.
 
-The blob is streamed - it is not buffered in the proxy. This means memory usage stays low even for large layers.
+Whole blobs are not buffered: at most a few chunks per layer are in memory at a time. See [Memory](#memory).
 
 ### Error format
 
@@ -519,18 +523,15 @@ s3lo migrate s3://my-bucket/
 The proxy exposes two health endpoints:
 
 - `GET /healthz` - always returns `200 ok` if the proxy is running
-- `GET /readyz` - same, returns `200 ok` if the proxy is running
+- `GET /readyz` - the same, and when `readiness.healthBucket` is set, also checks that the bucket can be read
 
 The Helm chart configures liveness and readiness probes using these endpoints.
 
 Check proxy health manually:
 ```bash
-# From inside the cluster
-kubectl exec -n s3lo -it daemonset/s3lo-operator -- wget -qO- http://localhost:5732/healthz
-
-# From a node (the proxy uses hostNetwork)
+# The registry listens on loopback, so check it from the node
 ssh <node>
-curl http://localhost:5732/healthz
+curl http://127.0.0.1:5732/healthz
 ```
 
 ---
@@ -583,7 +584,7 @@ The proxy could not find the manifest in S3. Causes:
 The manifest was found, but a blob referenced in it does not exist in S3. Causes:
 
 1. The push was interrupted and some blobs were not uploaded.
-2. `s3lo gc` deleted a blob that was still referenced (should not happen, but check gc logs).
+2. `s3lo clean` deleted a blob that was still referenced (should not happen, but check its output).
 3. Manual deletion of S3 objects.
 
 Fix: re-push the image.
@@ -631,12 +632,12 @@ If the file is missing, the s3lo-operator pod may not be running on this node, o
 
 ### Pod is running but proxy is unreachable
 
-Since the proxy uses `hostNetwork: true`, it should be reachable at `localhost:5732` from the node.
+Since the proxy uses `hostNetwork: true`, it should be reachable at `127.0.0.1:5732` from the node.
 
 **Check the proxy is listening:**
 ```bash
 kubectl debug node/<node-name> -it --image=busybox --profile=sysadmin -- \
-  wget -qO- http://localhost:5732/healthz
+  wget -qO- http://127.0.0.1:5732/healthz
 ```
 
 If this fails, the proxy pod on that node may be crashed or restarting. Check pod status:
@@ -657,7 +658,7 @@ The proxy pod cannot reach S3. Check:
 
 **Test S3 access from the proxy pod:**
 ```bash
-kubectl exec -n s3lo -it <pod-name> -- env | grep AWS
+kubectl get pod -n s3lo <pod-name> -o yaml | grep AWS_
 # Should show AWS_CONTAINER_CREDENTIALS_FULL_URI or similar (from Pod Identity)
 ```
 
@@ -688,11 +689,11 @@ No. There are no custom resources, no admission webhooks, and no cluster-level R
 
 **Q: Can I use s3lo-operator with non-EKS Kubernetes clusters?**
 
-The current version is tested and designed for EKS. It should work on any Kubernetes cluster using containerd 1.5+ with `config_path` configured - but non-EKS support (GKE, AKS, k3s) is planned for v2.1.0. The main variable is whether containerd `config_path` includes the expected directory.
+Yes. It needs containerd 1.5+ with `config_path` configured. Set `containerd.certsDir` if your distribution keeps `certs.d` elsewhere, as k3s does.
 
 **Q: What happens if the s3lo-operator pod crashes?**
 
-The `hosts.toml` file remains on the node - it was already written on startup and containerd will keep using it. However, the proxy itself is gone, so any new image pulls to `s3.local` will fail (connection refused) until the pod restarts. The DaemonSet controller will restart the pod automatically. Running containers are not affected.
+New pulls from `s3.local` on that node fail until the DaemonSet restarts the pod. On a normal stop the proxy removes `hosts.toml`; after a hard kill the file stays and points at a closed port until the next start. Running containers are not affected.
 
 **Q: Can multiple pods pull the same image at the same time?**
 
@@ -700,7 +701,7 @@ Yes. Each pod triggers an image pull on the node it is scheduled to. If two pods
 
 **Q: Does the proxy cache blobs on disk?**
 
-Not in the current version. Every blob request goes directly to S3. Blob caching with LRU eviction is planned for v1.3.0. For frequently pulled images, the main caching layer is containerd's own image store.
+No. `cache.dir` keeps manifests on disk, not layers. For layers the cache is containerd's own image store.
 
 **Q: How do I pull from multiple different buckets?**
 
@@ -735,16 +736,16 @@ containerd typically resolves a tag to a digest first (via `manifests/<tag>`) an
 **Q: How do I upgrade s3lo-operator?**
 
 ```bash
-helm upgrade s3lo-operator deploy/helm/s3lo-operator \
+helm upgrade s3lo-operator oci://ghcr.io/oufinx/charts/s3lo-operator \
   --namespace s3lo \
-  --set image.tag=<new-version>
+  --version <new-version>
 ```
 
 The DaemonSet rolls out one pod at a time. During rollout, existing cached images on nodes continue to work. New pulls on nodes where the pod is being updated may pause briefly.
 
 **Q: Is there a metrics endpoint?**
 
-Yes — Prometheus metrics are served on `/metrics` on port 9090, alongside the `/healthz` and `/readyz` probes.
+Yes - Prometheus metrics are served on `/metrics` on port 9090, alongside the `/healthz` and `/readyz` probes.
 
 **Q: The proxy logs show "manifest digest not in cache - pull by tag first". What does this mean?**
 

@@ -1,65 +1,62 @@
 # s3lo-operator
 
+**Run pods straight from an S3 bucket. No registry, no CRDs, no image pull secrets.**
+
+![A containerd node pulling and running an image from S3](docs/assets/demo.gif)
+
 [![CI](https://github.com/OuFinx/s3lo-operator/actions/workflows/ci.yml/badge.svg)](https://github.com/OuFinx/s3lo-operator/actions/workflows/ci.yml)
 [![Release](https://github.com/OuFinx/s3lo-operator/actions/workflows/release.yml/badge.svg)](https://github.com/OuFinx/s3lo-operator/releases)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-Kubernetes DaemonSet that enables pulling container images directly from AWS S3. Runs a lightweight OCI-compatible proxy on each node — containerd pulls images as if from a regular registry.
+A DaemonSet that runs a small read-only registry on every node. Push images to a bucket with [s3lo](https://github.com/OuFinx/s3lo), then change one line in the pod:
 
-## How It Works
-
-```
-Pod: image: s3.local/my-bucket/myapp:v1.0
-  → containerd → hosts.toml → localhost:5732
-    → s3lo-proxy (OCI registry API)
-      → S3 GetObject
-    → containerd stores & mounts layers
-  → container starts
+```yaml
+containers:
+  - name: myapp
+    image: s3.local/my-bucket/myapp:v1.0
 ```
 
-The proxy implements the OCI Distribution Spec read endpoints and translates them into S3 operations. Containerd is configured via native `hosts.toml` — no patching, no containerd restart needed.
+- **Nothing to patch on the node.** The proxy writes one containerd `hosts.toml` file on start and removes it on stop. containerd is not restarted.
+- **Node-local.** The registry listens on `127.0.0.1` only, so it is not reachable from the network.
+- **Signature enforcement.** With `signing.enabled=true`, an image without a valid cosign signature is refused.
+- **Any S3-compatible storage.** AWS S3, MinIO, RustFS, SeaweedFS, Ceph, Cloudflare R2.
+- **amd64 and arm64** nodes.
 
 ## Quick Start
 
-### 1. Install s3lo CLI
-
-Push images to S3 using [s3lo](https://github.com/OuFinx/s3lo):
+### 1. Push an image
 
 ```bash
 curl -sSL https://raw.githubusercontent.com/OuFinx/s3lo/main/install.sh | sh
-```
-
-### 2. Push an image to S3
-
-```bash
-docker pull --platform linux/amd64 myapp:v1.0
 s3lo push myapp:v1.0 s3://my-bucket/myapp:v1.0
 ```
 
-> **Important:** Push linux/amd64 images for EKS. If building on Apple Silicon, use `docker build --platform linux/amd64`.
+The image has to match the node's architecture. For amd64 nodes, build on Apple Silicon with `docker build --platform linux/amd64`.
 
-### 3. Deploy s3lo-operator
+### 2. Install the chart
 
 ```bash
-helm install s3lo-operator deploy/helm/s3lo-operator \
+helm install s3lo-operator oci://ghcr.io/oufinx/charts/s3lo-operator \
+  --version 1.6.0 \
   --namespace s3lo \
-  --create-namespace \
-  --set image.tag=1.5.0
+  --create-namespace
 ```
 
-### 4. Configure AWS Access
+Charts up to 1.5.0 were not published separately. Install those from a checkout: `helm install s3lo-operator deploy/helm/s3lo-operator`.
 
-Create an IAM role with S3 read access and associate it with the s3lo-proxy service account using [EKS Pod Identity](https://docs.aws.amazon.com/eks/latest/userguide/pod-identities.html):
+### 3. Give it read access to the bucket
+
+On EKS, associate an IAM role with the `s3lo-proxy` service account through [Pod Identity](https://docs.aws.amazon.com/eks/latest/userguide/pod-identities.html):
 
 ```bash
 aws eks create-pod-identity-association \
   --cluster-name my-cluster \
   --namespace s3lo \
   --service-account-name s3lo-proxy \
-  --role-arn arn:aws:iam::123456789:role/s3lo-role
+  --role-arn arn:aws:iam::123456789012:role/s3lo-role
 ```
 
-#### Minimum IAM Policy
+The role needs this policy:
 
 ```json
 {
@@ -67,213 +64,93 @@ aws eks create-pod-identity-association \
   "Statement": [
     {
       "Effect": "Allow",
-      "Action": [
-        "s3:GetObject",
-        "s3:HeadObject",
-        "s3:ListBucket",
-        "s3:GetBucketLocation"
-      ],
-      "Resource": [
-        "arn:aws:s3:::YOUR-BUCKET",
-        "arn:aws:s3:::YOUR-BUCKET/*"
-      ]
+      "Action": ["s3:GetObject", "s3:ListBucket", "s3:GetBucketLocation"],
+      "Resource": ["arn:aws:s3:::my-bucket", "arn:aws:s3:::my-bucket/*"]
     }
   ]
 }
 ```
 
-#### Terraform Example
+IRSA, Terraform and multiple buckets are covered in the [guide](GUIDE.md#aws-access-configuration).
 
-```hcl
-data "aws_iam_policy_document" "s3lo_access" {
-  statement {
-    effect  = "Allow"
-    actions = ["s3:GetObject", "s3:HeadObject", "s3:ListBucket", "s3:GetBucketLocation"]
-    resources = [
-      "arn:aws:s3:::my-bucket",
-      "arn:aws:s3:::my-bucket/*",
-    ]
-  }
-}
+<details>
+<summary>Not on AWS? Use any S3-compatible service</summary>
 
-module "s3lo_pod_identity" {
-  source  = "terraform-aws-modules/eks-pod-identity/aws"
-  version = "1.9.0"
+Create a Secret with the keys `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, then:
 
-  name                    = "s3lo"
-  attach_custom_policy    = true
-  source_policy_documents = [data.aws_iam_policy_document.s3lo_access.json]
-
-  association_defaults = {
-    namespace       = "s3lo"
-    service_account = "s3lo-proxy"
-  }
-
-  associations = {
-    s3lo = {
-      cluster_name = "my-cluster"
-    }
-  }
-}
+```bash
+helm install s3lo-operator oci://ghcr.io/oufinx/charts/s3lo-operator \
+  --version 1.6.0 --namespace s3lo --create-namespace \
+  --set storage.endpoint=http://minio.storage.svc:9000 \
+  --set storage.region=us-east-1 \
+  --set storage.credentialsSecret.name=s3-credentials \
+  --set dnsPolicy=ClusterFirstWithHostNet
 ```
 
-### 5. Use S3 images in your Pods
+`dnsPolicy` is only needed when the endpoint is a Service inside the cluster: the pod uses the host network, and the node cannot resolve Service names on its own.
 
-```yaml
-apiVersion: v1
-kind: Pod
-metadata:
-  name: myapp
-spec:
-  containers:
-    - name: myapp
-      image: s3.local/my-bucket/myapp:v1.0
+</details>
+
+## How It Works
+
+```mermaid
+flowchart LR
+  subgraph node[Kubernetes node]
+    kubelet --> containerd
+    containerd -- "s3.local, via hosts.toml" --> proxy["s3lo-proxy<br/>127.0.0.1:5732"]
+  end
+  proxy -- "manifests, chunks" --> s3[(S3 bucket)]
+  containerd -- "whole blobs, by presigned URL" --> s3
 ```
 
-No CRDs, no annotations, no init containers. Just change the image reference.
+The proxy answers the read half of the OCI Distribution API. Layers that s3lo stored as chunks are assembled by the proxy; a blob stored as one object is a redirect to a presigned S3 URL, so its bytes never pass through the proxy.
 
-## Image Reference Format
+The serving code is the [s3lo](https://github.com/OuFinx/s3lo) engine used as a library. This repository adds what is specific to a node: bucket-per-path routing, the containerd setup, the chart and the metrics.
 
-```
-s3.local/<bucket>/<image>:<tag>
-```
+## Requirements
 
-Examples:
-```yaml
-image: s3.local/my-bucket/myapp:v1.0
-image: s3.local/my-bucket/api/backend:latest
-image: s3.local/my-bucket/org/frontend:sha-abc123
-```
+- containerd 1.5+ with `config_path` pointing at a `certs.d` directory. This is the default on EKS. On k3s set `containerd.certsDir=/var/lib/rancher/k3s/agent/etc/containerd/certs.d`.
+- Images pushed with [s3lo](https://github.com/OuFinx/s3lo).
 
-## Prerequisites
+## Configuration
 
-- Kubernetes cluster with containerd 1.5+ (EKS, GKE, AKS, k3s, or any S3-compatible store)
-- containerd `config_path` includes `/etc/containerd/certs.d`
-- S3 bucket (or S3-compatible: Minio, Ceph, GCS via HMAC) with images pushed via [s3lo](https://github.com/OuFinx/s3lo)
-- AWS credentials via EKS Pod Identity, IRSA, or a Kubernetes Secret (for non-EKS)
-
-## Helm Configuration
-
-| Parameter | Description | Default |
-|-----------|-------------|---------|
-| `image.repository` | Docker image | `ghcr.io/oufinx/s3lo-operator` |
-| `image.tag` | Image tag | Chart appVersion |
-| `proxy.port` | Proxy listen port | `5732` |
-| `proxy.presignTTL` | S3 presigned URL TTL | `1h` |
-| `metrics.enabled` | Enable Prometheus metrics Service | `true` |
-| `metrics.port` | Metrics server port (`/metrics`) | `9090` |
-| `cache.maxEntries` | Max in-memory manifest cache entries | `10000` |
-| `cache.dir` | Disk cache directory (empty = disabled) | `""` |
-| `cache.ttl` | Disk cache TTL | `24h` |
-| `rateLimit.s3MaxConcurrent` | Max concurrent S3 API calls | `20` |
-| `readiness.healthBucket` | Bucket for S3 readiness check (empty = skip) | `""` |
-| `storage.endpoint` | Custom S3 endpoint URL (for Minio, GCS, etc.) | `""` |
-| `storage.region` | AWS region override | `""` |
-| `storage.credentialsSecret.name` | K8s Secret with `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | `""` |
-| `signing.enabled` | Enforce cosign signature verification | `false` |
-| `signing.keyRef` | Public key reference (KMS ARN or file path) | `""` |
-| `serviceAccount.name` | ServiceAccount name | `s3lo-proxy` |
-| `serviceAccount.annotations` | SA annotations (for IRSA/Pod Identity) | `{}` |
-| `resources.requests.cpu` | CPU request | `50m` |
-| `resources.requests.memory` | Memory request | `64Mi` |
-| `nodeSelector` | Node selector | `{}` |
-| `tolerations` | Tolerations | `[]` |
-
-## Architecture
-
-```
-┌──────────────────────────────────────────────┐
-│                  EKS Node                    │
-│                                              │
-│  ┌──────────┐    ┌────────────────────────┐  │
-│  │ kubelet  │───▶│     containerd         │  │
-│  └──────────┘    │  ┌──────────────────┐  │  │
-│                  │  │ hosts.toml       │  │  │
-│                  │  │ s3.local →       │  │  │
-│                  │  │  localhost:5732  │  │  │
-│                  │  └────────┬─────────┘  │  │
-│                  └───────────┼────────────┘  │
-│                              │               │
-│                   ┌──────────▼──────────┐    │
-│                   │    s3lo-proxy       │    │
-│                   │   (DaemonSet Pod)   │    │
-│                   │                     │    │
-│                   │  GET /v2/.../       │    │
-│                   │  manifests/blobs    │    │
-│                   └──────────┬──────────┘    │
-│                              │               │
-└──────────────────────────────┼───────────────┘
-                               │
-                    ┌──────────▼──────────┐
-                    │      AWS S3         │
-                    │                     │
-                    │  bucket/image/tag/  │
-                    │  ├── manifest.json  │
-                    │  ├── config.json    │
-                    │  └── blobs/sha256/  │
-                    └─────────────────────┘
-```
-
-The OCI endpoints, manifest resolution, blob assembly and signature verification
-are the [s3lo](https://github.com/OuFinx/s3lo) serve engine, consumed as a
-library. This repository adds the parts that are specific to running it on a
-node: multi-bucket routing, the Kubernetes setup, and the Prometheus metrics.
+| Value | Description | Default |
+|-------|-------------|---------|
+| `proxy.host` | Address the registry listens on. It has no authentication, keep it on loopback | `127.0.0.1` |
+| `proxy.port` | Registry port | `5732` |
+| `proxy.presignTTL` | Lifetime of presigned S3 URLs | `1h` |
+| `containerd.certsDir` | containerd `certs.d` directory on the host | `/etc/containerd/certs.d` |
+| `storage.endpoint` | S3-compatible endpoint, empty for AWS | `""` |
+| `storage.region` | Region override | `""` |
+| `storage.credentialsSecret.name` | Secret with `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` | `""` |
+| `signing.enabled` | Refuse images without a valid cosign signature | `false` |
+| `signing.keyRef` | Public key: KMS reference or file path | `""` |
+| `signing.keySecret.name` | Secret holding the public key, mounted at `/etc/s3lo/signing` | `""` |
+| `cache.ttl` | How long a moved tag can still resolve to the old image | `5m` |
+| `cache.dir` | Also keep manifests on disk (empty = memory only) | `""` |
+| `cache.maxEntries` | Manifests kept in the cache | `10000` |
+| `rateLimit.s3MaxConcurrent` | Concurrent S3 calls per node | `20` |
+| `readiness.healthBucket` | Bucket the readiness probe checks (empty = skip) | `""` |
+| `metrics.enabled` / `metrics.port` | Prometheus Service and port, `/metrics` | `true` / `9090` |
+| `resources.limits.memory` | Memory limit, see [sizing](GUIDE.md#memory) | `512Mi` |
+| `dnsPolicy` | Pod DNS policy, see above | `""` |
+| `serviceAccount.annotations` | For IRSA | `{}` |
+| `nodeSelector`, `tolerations` | Scheduling. Tainted nodes need a toleration to get a proxy | `{}`, `[]` |
 
 ## Troubleshooting
 
-### Image pull fails with "not found"
+| Symptom | Likely cause |
+|---------|--------------|
+| `docker.io` in the pull error | The reference must start with `s3.local/`, not `s3/` |
+| `no such host s3.local` | No proxy on that node, or containerd ignores `certs.d`: check `config_path` |
+| `exec format error` | The image was built for another architecture |
+| `not found` | Check the bucket, name and tag with `s3lo list s3://my-bucket/` |
 
-Check proxy logs:
-```bash
-kubectl logs -n s3lo daemonset/s3lo-operator
-```
+The proxy log says what failed: `kubectl logs -n s3lo daemonset/s3lo-operator`. More in the [guide](GUIDE.md#troubleshooting).
 
-Verify the image exists in S3:
-```bash
-s3lo list s3://my-bucket/
-s3lo inspect s3://my-bucket/myapp:v1.0
-```
+## Development
 
-### "exec format error" when container starts
-
-You pushed an image built for the wrong platform. Re-push with linux/amd64:
-```bash
-docker pull --platform linux/amd64 myapp:v1.0
-s3lo push myapp:v1.0 s3://my-bucket/myapp:v1.0
-```
-
-### hosts.toml not picked up by containerd
-
-Verify containerd has `config_path` set:
-```bash
-kubectl debug node/<NODE> -it --image=busybox --profile=sysadmin -- \
-  grep config_path /host/etc/containerd/config.toml
-```
-
-Expected: `config_path = "/etc/containerd/certs.d:/etc/docker/certs.d"`
-
-### Pod stuck in ImagePullBackOff with "docker.io" in error
-
-Image reference must use `s3.local/` prefix, not `s3/`:
-```yaml
-# Wrong
-image: s3/my-bucket/myapp:v1.0
-
-# Correct
-image: s3.local/my-bucket/myapp:v1.0
-```
-
-## Documentation
-
-See [GUIDE.md](GUIDE.md) for the full reference: proxy architecture, OCI Distribution API, containerd integration, Helm values, AWS setup (Pod Identity and IRSA), v1.0.0/v1.1.0 compatibility, troubleshooting, and FAQ.
-
-## See Also
-
-- [s3lo](https://github.com/OuFinx/s3lo) — CLI tool for pushing/pulling images to S3
-
-## Contributing
-
-Contributions are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines.
+`make test` runs the unit tests. `make e2e` pulls real images through the proxy with a real containerd and a local S3 server, using only Docker: no cluster and no AWS account. See [CONTRIBUTING.md](CONTRIBUTING.md) and [RELEASING.md](RELEASING.md).
 
 ## License
 

@@ -1,15 +1,18 @@
 image:
   repository: ghcr.io/oufinx/s3lo-operator
-  tag: "1.5.0"
+  tag: "1.6.0"
   pullPolicy: IfNotPresent
 
 proxy:
+  # S3LO_HOST. The registry has no authentication, so keep it on loopback:
+  # containerd and the kubelet probes both reach it from the same node.
+  host: "127.0.0.1"
   port: 5732
   presignTTL: "1h"
 
 # Host path of containerd's certs.d directory (config_path). The default suits
 # EKS/GKE/AKS/kubeadm. k3s (and k3s-based dev clusters) use
-# /var/lib/rancher/k3s/agent/etc/containerd/certs.d — set this accordingly.
+# /var/lib/rancher/k3s/agent/etc/containerd/certs.d - set this accordingly.
 containerd:
   certsDir: /etc/containerd/certs.d
 
@@ -43,7 +46,11 @@ resources:
     memory: 64Mi
   limits:
     cpu: 200m
-    memory: 128Mi
+    memory: 512Mi
+
+# The pod uses the host network, so by default it resolves names like the node does.
+# Set ClusterFirstWithHostNet when storage.endpoint is a Service inside the cluster.
+dnsPolicy: ""
 
 nodeSelector: {}
 tolerations: []
@@ -55,7 +62,7 @@ metrics:
 cache:
   maxEntries: 10000  # S3LO_CACHE_MAX_ENTRIES
   dir: ""            # S3LO_CACHE_DIR (empty = in-memory only)
-  ttl: "24h"         # S3LO_CACHE_TTL
+  ttl: "5m"          # S3LO_CACHE_TTL: how long a moved tag can still resolve to the old image
 
 rateLimit:
   s3MaxConcurrent: 20  # S3LO_S3_MAX_CONCURRENT
@@ -64,7 +71,7 @@ readiness:
   healthBucket: ""   # S3LO_HEALTH_BUCKET (empty = no S3 check)
 
 storage:
-  endpoint: ""       # AWS_ENDPOINT_URL (empty = AWS default)
+  endpoint: ""       # S3LO_ENDPOINT, an S3-compatible service (empty = AWS S3)
   region: ""         # AWS_REGION (empty = AWS default)
   credentialsSecret:
     name: ""         # K8s Secret with keys AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY

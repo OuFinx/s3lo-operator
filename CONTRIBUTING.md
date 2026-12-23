@@ -16,10 +16,10 @@ Thanks for your interest in contributing!
 
 ### Prerequisites
 
-- Go 1.22+
+- Go, the version in `go.mod`
 - Docker (for building images)
 - Helm 3 (for chart development)
-- Access to a Kubernetes cluster with containerd (for integration testing)
+- `yq`, `cosign` and the `s3lo` CLI (for `make e2e`)
 
 ### Build
 
@@ -30,7 +30,8 @@ make build
 ### Test
 
 ```bash
-make test
+make test   # unit tests
+make e2e    # real containerd and local S3 in Docker, about a minute, no cluster
 ```
 
 ### Docker Image
@@ -61,14 +62,14 @@ The proxy implements 3 OCI Distribution Spec endpoints:
 | `GET /v2/<bucket>/<image>/manifests/<ref>` | Fetch manifest from S3 |
 | `GET /v2/<bucket>/<image>/blobs/<digest>` | Fetch layer blob from S3 |
 
-Containerd is configured via `hosts.toml` to route all `s3/*` image pulls to `localhost:5732`.
+Containerd is configured via `hosts.toml` to route all `s3.local/*` image pulls to `127.0.0.1:5732`.
 
 ### Code Style
 
 - Follow standard Go conventions
 - Run `go vet ./...` before submitting
 - Write tests for new functionality
-- Keep the proxy lightweight — no unnecessary dependencies
+- Keep the proxy lightweight - no unnecessary dependencies
 
 ## Reporting Issues
 

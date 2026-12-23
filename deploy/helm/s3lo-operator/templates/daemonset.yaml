@@ -18,12 +18,18 @@ spec:
     spec:
       serviceAccountName: {{ include "s3lo-operator.serviceAccountName" . }}
       hostNetwork: true
+      {{- with .Values.dnsPolicy }}
+      dnsPolicy: {{ . }}
+      {{- end }}
       containers:
         - name: s3lo-proxy
           image: {{ include "s3lo-operator.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
           securityContext:
             {{- toYaml .Values.securityContext | nindent 12 }}
           env:
+            - name: S3LO_HOST
+              value: {{ .Values.proxy.host | quote }}
             - name: S3LO_PORT
               value: {{ .Values.proxy.port | quote }}
             - name: S3LO_CERTS_DIR
@@ -53,7 +59,7 @@ spec:
               value: {{ .Values.readiness.healthBucket | quote }}
             {{- end }}
             {{- if .Values.storage.endpoint }}
-            - name: AWS_ENDPOINT_URL
+            - name: S3LO_ENDPOINT
               value: {{ .Values.storage.endpoint | quote }}
             {{- end }}
             {{- if .Values.storage.region }}
@@ -75,12 +81,14 @@ spec:
             {{- end }}
           livenessProbe:
             httpGet:
+              host: 127.0.0.1
               path: /healthz
               port: {{ .Values.proxy.port }}
             initialDelaySeconds: 5
             periodSeconds: 10
           readinessProbe:
             httpGet:
+              host: 127.0.0.1
               path: /readyz
               port: {{ .Values.proxy.port }}
             initialDelaySeconds: 2
@@ -105,7 +113,7 @@ spec:
             path: {{ .Values.containerd.certsDir }}
             type: DirectoryOrCreate
         {{- if .Values.cache.dir }}
-        # Writable scratch for the disk cache — required because the root
+        # Writable scratch for the disk cache - required because the root
         # filesystem is read-only. Ephemeral: cache is rebuilt after a restart.
         - name: disk-cache
           emptyDir: {}
