@@ -48,4 +48,5 @@
 - [x] arm64 image
 - [x] Memory limit that survives a large chunked image
 - [x] A moved tag is picked up within 5 minutes instead of 24 hours
+- [x] s3lo v3.1.0 engine: signature enforcement tied to the signed tag
 - [x] End-to-end test with a real containerd, no cluster needed
