@@ -11,6 +11,7 @@
 package proxy
 
 import (
+	"net"
 	"net/http"
 	"time"
 
@@ -22,6 +23,7 @@ import (
 
 // ServerConfig holds all configuration for the OCI proxy server.
 type ServerConfig struct {
+	Host            string // empty = all interfaces
 	Port            string
 	PresignTTL      time.Duration
 	CacheMaxEntries int
@@ -35,7 +37,9 @@ type ServerConfig struct {
 
 const (
 	defaultCacheMaxEntries = 10000
-	defaultCacheTTL        = 24 * time.Hour
+	defaultCacheTTL        = 5 * time.Minute
+	// readHeaderTimeout drops clients that open a connection and never finish the request.
+	readHeaderTimeout = 10 * time.Second
 )
 
 // NewServer creates the OCI proxy HTTP server.
@@ -69,8 +73,9 @@ func NewServer(client storage.Backend, cfg ServerConfig) *http.Server {
 	})
 
 	return &http.Server{
-		Addr:    ":" + cfg.Port,
-		Handler: engine,
+		Addr:              net.JoinHostPort(cfg.Host, cfg.Port),
+		Handler:           engine,
+		ReadHeaderTimeout: readHeaderTimeout,
 	}
 }
 
@@ -79,7 +84,8 @@ func NewMetricsServer(port string, reg *prometheus.Registry) *http.Server {
 	mux := http.NewServeMux()
 	mux.Handle("/metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{}))
 	return &http.Server{
-		Addr:    ":" + port,
-		Handler: mux,
+		Addr:              ":" + port,
+		Handler:           mux,
+		ReadHeaderTimeout: readHeaderTimeout,
 	}
 }

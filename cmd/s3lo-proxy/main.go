@@ -19,6 +19,9 @@ import (
 )
 
 func main() {
+	// The registry has no authentication and serves every bucket the node role can
+	// read, so it only listens on loopback: containerd runs on the same host.
+	host := envOr("S3LO_HOST", "127.0.0.1")
 	port := envOr("S3LO_PORT", "5732")
 	certsDir := envOr("S3LO_CERTS_DIR", "/etc/containerd/certs.d")
 
@@ -69,16 +72,18 @@ func main() {
 		}
 		cacheMaxEntries = n
 	}
-	cacheTTL, err2 := time.ParseDuration(envOr("S3LO_CACHE_TTL", "24h"))
+	cacheTTL, err2 := time.ParseDuration(envOr("S3LO_CACHE_TTL", "5m"))
 	if err2 != nil {
 		log.Fatalf("Invalid S3LO_CACHE_TTL: %v", err2)
 	}
 
 	s3MaxConcurrent := 20
 	if v := os.Getenv("S3LO_S3_MAX_CONCURRENT"); v != "" {
-		if n, err2 := strconv.Atoi(v); err2 == nil && n > 0 {
-			s3MaxConcurrent = n
+		n, err2 := strconv.Atoi(v)
+		if err2 != nil || n <= 0 {
+			log.Fatalf("invalid S3LO_S3_MAX_CONCURRENT: %q", v)
 		}
+		s3MaxConcurrent = n
 	}
 
 	metricsPort := envOr("S3LO_METRICS_PORT", "9090")
@@ -86,6 +91,7 @@ func main() {
 	metrics := proxy.NewMetrics(reg)
 
 	srv := proxy.NewServer(client, proxy.ServerConfig{
+		Host:            host,
 		Port:            port,
 		PresignTTL:      presignTTL,
 		CacheMaxEntries: cacheMaxEntries,
@@ -103,7 +109,7 @@ func main() {
 	// graceful shutdown and hosts.toml cleanup below.
 	errCh := make(chan error, 2)
 	go func() {
-		log.Printf("s3lo-proxy listening on :%s", port)
+		log.Printf("s3lo-proxy listening on %s", srv.Addr)
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			errCh <- fmt.Errorf("proxy server: %w", err)
 		}

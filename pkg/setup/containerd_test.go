@@ -23,8 +23,8 @@ func TestWriteHostsConfig(t *testing.T) {
 
 	content := string(data)
 
-	if !strings.Contains(content, "http://localhost:5732") {
-		t.Errorf("hosts.toml missing localhost URL, got:\n%s", content)
+	if !strings.Contains(content, "http://127.0.0.1:5732") {
+		t.Errorf("hosts.toml missing proxy URL, got:\n%s", content)
 	}
 
 	if !strings.Contains(content, `capabilities = ["pull", "resolve"]`) {
