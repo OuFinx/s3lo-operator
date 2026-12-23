@@ -6,13 +6,41 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - run: go build ./...
-      - run: go test ./... -v
+      - run: go vet ./...
+      - run: go test -race ./...
+      - run: helm lint deploy/helm/s3lo-operator
+
+  # A real containerd pulls real images through the proxy, configured by the chart.
+  e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: sigstore/cosign-installer@v4.1.4
+      - name: Install the s3lo CLI at the version the proxy is built against
+        run: go install github.com/OuFinx/s3lo/v3/cmd/s3lo@$(go list -m -f '{{.Version}}' github.com/OuFinx/s3lo/v3)
+      - run: scripts/e2e.sh
+
+  # Reports known vulnerabilities without blocking: some have no fixed release yet.
+  vulnerabilities:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...

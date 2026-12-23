@@ -1,4 +1,4 @@
-.PHONY: build test clean docker
+.PHONY: build test e2e clean docker
 
 BINARY := s3lo-proxy
 VERSION := $(shell git describe --tags --always --dirty 2>/dev/null || echo "dev")
@@ -10,8 +10,12 @@ build:
 test:
 	go test ./... -v
 
+e2e:
+	scripts/e2e.sh
+
 clean:
-	rm -f $(BINARY)
+	rm -rf $(BINARY) linux
 
 docker:
-	docker build -t s3lo-operator:$(VERSION) .
+	CGO_ENABLED=0 GOOS=linux go build -ldflags "$(LDFLAGS)" -o linux/$$(go env GOARCH)/$(BINARY) ./cmd/s3lo-proxy
+	docker build --platform linux/$$(go env GOARCH) -t s3lo-operator:$(VERSION) .
